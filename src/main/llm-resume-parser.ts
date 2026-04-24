@@ -160,7 +160,27 @@ function normalizeEducation(raw: RawLlmEducation): EducationEntry {
 
 function computeTotalYears(entries: ProfileEntry[]): number {
   if (entries.length === 0) return 0
-  return Math.round(entries.reduce((sum, e) => sum + e.durationMonths, 0) / 12)
+  // Merge overlapping intervals so concurrent roles aren't double-counted.
+  const now = new Date()
+  const nowAbs = now.getFullYear() * 12 + now.getMonth() + 1
+  const MON: Record<string, number> = { jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12 }
+  function toAbs(d: string): number {
+    const s = d.trim().toLowerCase()
+    if (!s || s === 'present') return nowAbs
+    const [mon, yr] = s.split(/\s+/)
+    return (parseInt(yr ?? String(now.getFullYear()), 10)) * 12 + (MON[mon?.slice(0, 3) ?? ''] ?? 1)
+  }
+  const intervals = entries
+    .map(e => [toAbs(e.startDate), toAbs(e.endDate)] as [number, number])
+    .filter(([s, e]) => e > s)
+    .sort(([a], [b]) => a - b)
+  let totalMonths = 0, curS = -1, curE = -1
+  for (const [s, e] of intervals) {
+    if (s > curE) { if (curE > curS) totalMonths += curE - curS; curS = s; curE = e }
+    else if (e > curE) { curE = e }
+  }
+  if (curE > curS) totalMonths += curE - curS
+  return Math.round(totalMonths / 12)
 }
 
 /**

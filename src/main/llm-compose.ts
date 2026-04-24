@@ -123,7 +123,7 @@ Strict JSON: {"variant_index": number, "body": string}`
       .replace(/\{headline\}/g, String(facts.headline || row.headline || ''))
       .replace(/\{senderBackground\}/g, String(settings.userBackground || '').slice(0, 500))
       .replace(/\{goal\}/g, String(settings.lastGoal || ''))
-    + `\n\nOutput strict JSON: {"variant_index": ${Math.min(templates.length - 1, 0)}, "body": string}`
+    + `\n\nOutput strict JSON: {"variant_index": ${Math.max(templates.length - 1, 0)}, "body": string}`
   })()
 
   const userPayload: Record<string, unknown> = {

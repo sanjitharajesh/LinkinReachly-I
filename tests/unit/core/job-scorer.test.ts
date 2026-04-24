@@ -204,3 +204,158 @@ describe('rankJobsByFit', () => {
     expect(ranked[0].heuristicScore).toHaveProperty('dimensions')
   })
 })
+
+// ── Bug 1: scoreSkillMatch baseRatio denominator fix ──────────────────────
+// Before fix: missing=[] when job.requirements is absent (production default),
+// so ratio = matched/(matched+0) = 1.0, giving every candidate a ~60pt floor.
+// After fix: branches on whether requirements exist. Without them, uses
+// matched/allProfileSkills.size for a proportional coverage score instead.
+
+describe('scoreSkillMatch — baseRatio denominator fix (Bug 1)', () => {
+  it('does not return a perfect skill score when job has no requirements', () => {
+    // Candidate has 3 skills but only 1 appears in the job description.
+    // Old code: missing=0, ratio=1.0, skillMatch floor ~60.
+    // New code: ratio=1/3, skillMatch well below 60.
+    const profile = makeProfile({
+      entries: [{
+        id: 'e1',
+        type: 'experience',
+        role: 'Engineer',
+        company: 'Acme',
+        startDate: 'Jan 2022',
+        endDate: 'Present',
+        durationMonths: 24,
+        skills: ['TypeScript', 'React', 'Node.js'],
+        metrics: [],
+        domain: ['devtools'],
+        experienceType: 'engineer',
+        bullets: [],
+        recencyWeight: 1.0
+      }]
+    })
+    const job: JobPosting = {
+      title: 'TypeScript Developer',
+      company: 'SomeCo',
+      location: 'Remote',
+      jobUrl: 'https://example.com/job',
+      description: 'We use TypeScript',
+      // no requirements field — production reality
+    }
+
+    const result = scoreJobFitHeuristic(profile, job)
+    expect(result.dimensions.skillMatch).toBeLessThan(60)
+  })
+
+  it('discriminates between candidates with different skill coverage when no requirements provided', () => {
+    // Strong: 2 skills, both appear in job → 2/2 = 100% coverage
+    // Weak: 8 skills, only 1 appears in job → 1/8 = 12.5% coverage
+    // Old code gave both ~60 because missing was always 0.
+    const strongProfile = makeProfile({
+      entries: [{
+        id: 'e1',
+        type: 'experience',
+        role: 'Engineer',
+        company: 'Acme',
+        startDate: 'Jan 2022',
+        endDate: 'Present',
+        durationMonths: 24,
+        skills: ['TypeScript', 'React'],
+        metrics: [],
+        domain: ['devtools'],
+        experienceType: 'engineer',
+        bullets: [],
+        recencyWeight: 1.0
+      }]
+    })
+
+    const weakProfile = makeProfile({
+      entries: [{
+        id: 'e1',
+        type: 'experience',
+        role: 'Engineer',
+        company: 'Acme',
+        startDate: 'Jan 2022',
+        endDate: 'Present',
+        durationMonths: 24,
+        skills: ['TypeScript', 'COBOL', 'Fortran', 'Assembly', 'Pascal', 'Lisp', 'Perl', 'Haskell'],
+        metrics: [],
+        domain: ['devtools'],
+        experienceType: 'engineer',
+        bullets: [],
+        recencyWeight: 1.0
+      }]
+    })
+
+    const job: JobPosting = {
+      title: 'TypeScript React Developer',
+      company: 'SomeCo',
+      location: 'Remote',
+      jobUrl: 'https://example.com/job',
+      description: 'Looking for TypeScript and React expertise',
+      // no requirements — production default
+    }
+
+    const strongScore = scoreJobFitHeuristic(strongProfile, job)
+    const weakScore = scoreJobFitHeuristic(weakProfile, job)
+
+    expect(strongScore.dimensions.skillMatch).toBeGreaterThan(weakScore.dimensions.skillMatch)
+  })
+
+  it('uses requirement coverage when requirements ARE provided', () => {
+    // Candidate has TypeScript + React but not Python or Kubernetes → ~50% coverage
+    const profile = makeProfile({
+      entries: [{
+        id: 'e1',
+        type: 'experience',
+        role: 'Engineer',
+        company: 'Acme',
+        startDate: 'Jan 2022',
+        endDate: 'Present',
+        durationMonths: 24,
+        skills: ['TypeScript', 'React'],
+        metrics: [],
+        domain: ['devtools'],
+        experienceType: 'engineer',
+        bullets: [],
+        recencyWeight: 1.0
+      }]
+    })
+    const job: JobPosting = {
+      title: 'Full Stack Engineer',
+      company: 'SomeCo',
+      location: 'Remote',
+      jobUrl: 'https://example.com/job',
+      description: 'Full stack role',
+      requirements: ['TypeScript', 'React', 'Python', 'Kubernetes'],
+    }
+
+    const result = scoreJobFitHeuristic(profile, job)
+    // ~50% requirement coverage should not inflate to a near-perfect score
+    expect(result.dimensions.skillMatch).toBeLessThanOrEqual(70)
+    const unmatched = result.matchedRequirements.filter(m => !m.matched).map(m => m.requirement)
+    expect(unmatched).toEqual(expect.arrayContaining(['Python', 'Kubernetes']))
+  })
+
+  it('returns 0 skillMatch for a profile with no skills', () => {
+    const emptySkillProfile = makeProfile({
+      entries: [{
+        id: 'e1',
+        type: 'experience',
+        role: 'Manager',
+        company: 'Acme',
+        startDate: 'Jan 2022',
+        endDate: 'Present',
+        durationMonths: 12,
+        skills: [],
+        metrics: [],
+        domain: [],
+        experienceType: 'engineer',
+        bullets: [],
+        recencyWeight: 1.0
+      }]
+    })
+
+    const result = scoreJobFitHeuristic(emptySkillProfile, makeJob({ requirements: undefined }))
+    expect(result.dimensions.skillMatch).toBe(0)
+  })
+})

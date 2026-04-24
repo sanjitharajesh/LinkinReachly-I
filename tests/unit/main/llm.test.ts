@@ -191,6 +191,42 @@ describe('composeMessageDetailed', () => {
     expect(result.body).toBe('AI hi Sam')
     expect(result.variant).toBe('T0-llm')
   })
+
+  // Bug 2: Math.min(templates.length - 1, 0) always evaluates to 0,
+  // so the custom prompt always tells the LLM variant_index must be 0,
+  // making templates 1..N dead code. Fix: Math.max(templates.length - 1, 0).
+  it('custom prompt communicates correct variant_index upper bound when multiple templates exist', async () => {
+    let capturedBody = ''
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, opts) => {
+      capturedBody = typeof opts?.body === 'string' ? opts.body : ''
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: '{"variant_index":2,"body":"Custom AI message for Sam"}' } }]
+        })
+      } as Response
+    })
+
+    await composeMessageDetailed(
+      {
+        ...baseSettings,
+        llmEnabled: true,
+        templates: ['Template A for {firstName}', 'Template B for {firstName}', 'Template C for {firstName}'],
+        customOutreachPrompt: 'Write a message for {firstName} at {company}.'
+      },
+      { profileUrl: 'https://www.linkedin.com/in/sam/', firstName: 'Sam', company: 'Acme' },
+      {},
+      { executionId: 'generic_connection' }
+    )
+
+    const parsed = JSON.parse(capturedBody)
+    const systemPrompt: string = parsed.messages[0].content
+
+    // Before fix: always "variant_index": 0 — LLM never picks templates 1 or 2
+    // After fix: "variant_index": 2 (= Math.max(3 - 1, 0)) — full range communicated
+    expect(systemPrompt).toContain('"variant_index": 2')
+    expect(systemPrompt).not.toContain('"variant_index": 0')
+  })
 })
 
 describe('detectJobIntent', () => {

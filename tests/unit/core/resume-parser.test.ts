@@ -192,3 +192,103 @@ linkedin.com/in/janedoe
     expect(profile.linkedinUrl).toContain('linkedin.com/in/janedoe')
   })
 })
+
+// ── Bug 3: computeTotalYears overcounts concurrent roles ──────────────────
+// Both parsers naively summed durationMonths across all entries, inflating
+// totalYearsExperience for anyone with overlapping roles (e.g. advisory work
+// alongside a full-time job). Fix: merge overlapping date intervals before
+// summing — standard interval-union algorithm.
+
+describe('parseResumeMarkdown — totalYearsExperience with overlapping roles (Bug 3)', () => {
+  it('does not double-count fully concurrent roles', () => {
+    // Two roles running in parallel for exactly 2 years each.
+    // Naive sum = 4 years; correct merged interval = 2 years.
+    const resume = `# Jane Doe
+
+jane@example.com
+
+---
+
+## Experience
+
+**Company A** — Full-time role | New York, NY
+*Senior Engineer* | Jan 2022 – Dec 2023
+
+- Led platform engineering
+
+**Company B** — Advisory role | Remote
+*Technical Advisor* | Jan 2022 – Dec 2023
+
+- Advised on architecture decisions
+
+## Education
+
+**State University** — BS Computer Science, 2021
+`
+    const profile = parseResumeMarkdown(resume)
+    // Naive sum = 4 years (24 + 24 months).
+    // After interval-merge fix, should be ~2 years.
+    expect(profile.totalYearsExperience).toBeLessThanOrEqual(2)
+    expect(profile.totalYearsExperience).toBeGreaterThanOrEqual(1)
+  })
+
+  it('correctly sums non-overlapping sequential roles', () => {
+    // 2 years then 2 years with no overlap — should total ~4 years
+    const resume = `# John Smith
+
+john@example.com
+
+---
+
+## Experience
+
+**Company A** — Full-time | New York, NY
+*Engineer* | Jan 2020 – Dec 2021
+
+- Built things
+
+**Company B** — Full-time | Remote
+*Senior Engineer* | Jan 2022 – Dec 2023
+
+- Built more things
+
+## Education
+
+**State University** — BS CS, 2019
+`
+    const profile = parseResumeMarkdown(resume)
+    expect(profile.totalYearsExperience).toBeGreaterThanOrEqual(3)
+  })
+
+  it('handles partial overlap correctly', () => {
+    // Role A: Jan 2020 – Dec 2022 (3 years)
+    // Role B: Jul 2021 – Jun 2023 (2 years, overlaps by ~18 months)
+    // Merged span: Jan 2020 – Jun 2023 = ~3.5 years, not 5
+    const resume = `# Alex Lee
+
+alex@example.com
+
+---
+
+## Experience
+
+**Company A** — Full-time | Remote
+*Product Manager* | Jan 2020 – Dec 2022
+
+- Led roadmap
+
+**Company B** — Part-time advisory | Remote
+*Advisor* | Jul 2021 – Jun 2023
+
+- Advised product strategy
+
+## Education
+
+**State University** — BS CS, 2019
+`
+    const profile = parseResumeMarkdown(resume)
+    // Naive sum = 5 years; merged = ~3.5 years
+    expect(profile.totalYearsExperience).toBeLessThan(5)
+    expect(profile.totalYearsExperience).toBeGreaterThanOrEqual(3)
+  })
+})

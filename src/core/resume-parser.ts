@@ -642,8 +642,27 @@ export function parseResumeMarkdown(
   onDiagnostic?.(`section:additional entries=${additional.entries.length} languages=${additional.languages.length} countries=${additional.countriesWorked.length}`)
   onDiagnostic?.(`sections_found=${Object.keys(sections).join(',')}`)
 
-  // Calculate total years of experience
-  const totalMonths = experienceEntries.reduce((sum, e) => sum + e.durationMonths, 0)
+  // Calculate total years of experience — merge overlapping intervals to avoid
+  // double-counting concurrent roles (advisory, consulting, board alongside full-time).
+  const now = new Date()
+  const nowAbs = now.getFullYear() * 12 + now.getMonth() + 1
+  const _MON: Record<string, number> = { jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12 }
+  const _toAbs = (d: string): number => {
+    const s = d.trim().toLowerCase()
+    if (!s || s === 'present') return nowAbs
+    const [mon, yr] = s.split(/\s+/)
+    return (parseInt(yr ?? String(now.getFullYear()), 10)) * 12 + (_MON[mon?.slice(0, 3) ?? ''] ?? 1)
+  }
+  const _intervals = experienceEntries
+    .map(e => [_toAbs(e.startDate), _toAbs(e.endDate)] as [number, number])
+    .filter(([s, e]) => e > s)
+    .sort(([a], [b]) => a - b)
+  let _totalMonths = 0, _curS = -1, _curE = -1
+  for (const [s, e] of _intervals) {
+    if (s > _curE) { if (_curE > _curS) _totalMonths += _curE - _curS; _curS = s; _curE = e }
+    else if (e > _curE) { _curE = e }
+  }
+  if (_curE > _curS) _totalMonths += _curE - _curS
 
   const allEntries = [...experienceEntries, ...additional.entries]
   const allSkills = new Set(allEntries.flatMap(e => e.skills))
@@ -659,7 +678,7 @@ export function parseResumeMarkdown(
     education: educationEntries,
     languages: additional.languages,
     countriesWorked: additional.countriesWorked,
-    totalYearsExperience: Math.round((totalMonths / 12) * 10) / 10,
+    totalYearsExperience: Math.round((_totalMonths / 12) * 10) / 10,
     lastUpdated: new Date().toISOString()
   }
 }
